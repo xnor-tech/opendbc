@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 
+from opendbc.car.mg.values import MgSafetyFlags
 from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
 from opendbc.safety.tests.libsafety import libsafety_py
@@ -15,8 +16,8 @@ class TestMGSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTest):
   RELAY_MALFUNCTION_ADDRS = {0: (0x1fd,)}
   FWD_BLACKLISTED_ADDRS = {2: [0x1fd,]}
 
-  MAX_RATE_UP = 6
-  MAX_RATE_DOWN = 10
+  MAX_RATE_UP = 10
+  MAX_RATE_DOWN = 15
   MAX_TORQUE_LOOKUP = [0], [300]
   MAX_RT_DELTA = 125
 
@@ -61,6 +62,26 @@ class TestMGSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTest):
     packed = self.packer.make_can_msg_safety("EPS_HSC2_FrP03", 0, values)
     self.assertEqual(bytes(packed[0].data)[2:4], dat[2:4])
     self.assertTrue(self._rx(libsafety_py.make_CANPacket(0x1ec, 0, dat)))
+
+
+class TestMGAltBrakeSafety(TestMGSafety):
+  SAFETY_PARAM = MgSafetyFlags.ALT_BRAKE
+
+  def _user_brake_msg(self, brake):
+    values = {"EPTBrkPdlDscrtInptStsHSC2": 1 if brake else 0}
+    return self.packer.make_can_msg_safety("GW_HSC2_HCU_FrP00", 0, values)
+
+
+class TestMGNonEvSafety(TestMGSafety):
+  SAFETY_PARAM = MgSafetyFlags.NON_EV
+
+  def _user_brake_msg(self, brake):
+    values = {"BrkPdlDrvrAppdPrsHSC2": 150 if brake else 0}
+    return self.packer.make_can_msg_safety("SCS_HSC2_FrP09", 0, values)
+
+  def _user_gas_msg(self, gas):
+    values = {"AccelActuPosHSC2": 50 if gas else 0}
+    return self.packer.make_can_msg_safety("Tester_HSC2_ECM_FrP00", 0, values)
 
 
 if __name__ == "__main__":

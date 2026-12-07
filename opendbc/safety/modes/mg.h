@@ -77,8 +77,16 @@ static void mg_rx_hook(const CANPacket_t *msg) {
   }
 
   // Gas pressed
-  if (msg_matches(msg, 0xafU, 0U)) {
-    safety.gas_pressed = msg->data[0] != 0U;
+  if (safety_setup.mg_non_ev) {
+    // Tester_HSC2_ECM_FrP00
+    if (msg_matches(msg, 0xc9U, 0U)) {
+      safety.gas_pressed = msg->data[4] != 0U;
+    }
+  } else {
+    // GW_HSC2_HCU_FrP00
+    if (msg_matches(msg, 0xafU, 0U)) {
+      safety.gas_pressed = msg->data[0] != 0U;
+    }
   }
 
   // Driver torque
@@ -88,8 +96,21 @@ static void mg_rx_hook(const CANPacket_t *msg) {
   }
 
   // Brake pressed
-  if (msg_matches(msg, 0x1b6U, 0U)) {
-    safety.brake_pressed = GET_BIT(msg, 10U);
+  if (safety_setup.mg_non_ev) {
+    // SCS_HSC2_FrP09 (brake pressure)
+    if (msg_matches(msg, 0x214U, 0U)) {
+      safety.brake_pressed = msg->data[1] != 0U;
+    }
+  } else if (safety_setup.mg_alt_brake) {
+    // GW_HSC2_HCU_FrP00
+    if (msg_matches(msg, 0xafU, 0U)) {
+      safety.brake_pressed = GET_BIT(msg, 31U);
+    }
+  } else {
+    // EHBS_HSC2_FrP00
+    if (msg_matches(msg, 0x1b6U, 0U)) {
+      safety.brake_pressed = GET_BIT(msg, 10U);
+    }
   }
 
   // Cruise state
@@ -104,8 +125,8 @@ static void mg_rx_hook(const CANPacket_t *msg) {
 static bool mg_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits MG_STEERING_LIMITS = {
     .max_torque = 300,
-    .max_rate_up = 6,
-    .max_rate_down = 10,
+    .max_rate_up = 10,
+    .max_rate_down = 15,
     .max_rt_delta = 125,
     .driver_torque_multiplier = 2,
     .driver_torque_allowance = 100,
@@ -118,11 +139,19 @@ static bool mg_tx_hook(const CANPacket_t *msg) {
   return !steer_torque_cmd_checks(desired_torque, steer_req, MG_STEERING_LIMITS);
 }
 
+// MG ZS EV and MG ZS: the checksums and counters are not verified on these yet
+#define MG_UNCHECKED_RX_CHECK(addr, len, freq) \
+  {.msg = {{(addr), 0, (len), .frequency = (freq), .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}
+
 static safety_config mg_init(uint16_t param) {
-  SAFETY_UNUSED(param);
+  const uint16_t MG_PARAM_ALT_BRAKE = 2;
+  const uint16_t MG_PARAM_NON_EV = 4;
+  safety_setup.mg_alt_brake = GET_FLAG(param, MG_PARAM_ALT_BRAKE);
+  safety_setup.mg_non_ev = GET_FLAG(param, MG_PARAM_NON_EV);
 
   static const CanMsg MG_TX_MSGS[] = {{0x1fd, 0, 8, .check_relay = true}};
 
+  // MG 5 EV
   static const RxCheck mg_rx_checks[] = {
     {.msg = {{0x23c, 0, 8, .frequency = 50U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // SCS_HSC2_FrP19 (speed)
     {.msg = {{0xaf,  0, 8, .frequency = 100U, .ignore_checksum = true, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // GW_HSC2_HCU_FrP00 (gas pedal)
@@ -131,9 +160,33 @@ static safety_config mg_init(uint16_t param) {
     {.msg = {{0x1b6, 0, 8, .frequency = 50U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // EHBS_HSC2_FrP00 (brake pedal)
   };
 
+  // MG ZS EV
+  static const RxCheck mg_rx_checks_alt_brake[] = {
+    MG_UNCHECKED_RX_CHECK(0x23c, 8, 50U),   // SCS_HSC2_FrP19 (speed)
+    MG_UNCHECKED_RX_CHECK(0xaf, 8, 100U),   // GW_HSC2_HCU_FrP00 (gas and brake pedal)
+    MG_UNCHECKED_RX_CHECK(0x1ec, 8, 50U),   // EPS_HSC2_FrP03 (driver torque)
+    MG_UNCHECKED_RX_CHECK(0x242, 8, 50U),   // RADAR_HSC2_FrP00 (cruise state)
+    MG_UNCHECKED_RX_CHECK(0x1b6, 8, 50U),   // EHBS_HSC2_FrP00
+  };
+
+  // MG ZS
+  static const RxCheck mg_rx_checks_non_ev[] = {
+    MG_UNCHECKED_RX_CHECK(0x23c, 8, 50U),   // SCS_HSC2_FrP19 (speed)
+    MG_UNCHECKED_RX_CHECK(0xc9, 8, 100U),   // Tester_HSC2_ECM_FrP00 (gas pedal)
+    MG_UNCHECKED_RX_CHECK(0x1ec, 8, 50U),   // EPS_HSC2_FrP03 (driver torque)
+    MG_UNCHECKED_RX_CHECK(0x242, 8, 50U),   // RADAR_HSC2_FrP00 (cruise state)
+    MG_UNCHECKED_RX_CHECK(0x214, 6, 50U),   // SCS_HSC2_FrP09 (brake pressure)
+  };
+
   safety_config ret;
-  SET_RX_CHECKS(mg_rx_checks, ret);
   SET_TX_MSGS(MG_TX_MSGS, ret);
+  if (safety_setup.mg_non_ev) {
+    SET_RX_CHECKS(mg_rx_checks_non_ev, ret);
+  } else if (safety_setup.mg_alt_brake) {
+    SET_RX_CHECKS(mg_rx_checks_alt_brake, ret);
+  } else {
+    SET_RX_CHECKS(mg_rx_checks, ret);
+  }
   return ret;
 }
 

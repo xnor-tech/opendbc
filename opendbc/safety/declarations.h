@@ -32,6 +32,8 @@
 #define SAFETY_HYUNDAI_CANFD 28U
 #define SAFETY_RIVIAN 33U
 #define SAFETY_VOLKSWAGEN_MEB 34U
+#define SAFETY_MG 38U
+#define SAFETY_TESLA_LEGACY 39U
 
 // Safety modes available only in debug builds
 #ifdef ALLOW_DEBUG
@@ -41,7 +43,6 @@
 #define SAFETY_CHRYSLER_CUSW 30U
 #define SAFETY_PSA 31U
 #define SAFETY_BYD 35U
-#define SAFETY_MG 38U
 #endif
 
 #define GET_FLAG(value, mask) (((value) & (mask)) == (mask))
@@ -374,12 +375,21 @@ typedef struct {
   bool hyundai_canfd_alt_buttons;
   bool hyundai_canfd_lka_steer_msg_alt;
 
+  bool mg_alt_brake;
+  bool mg_non_ev;
+
   bool nissan_alt_eps;
 
   bool subaru_gen2;
   bool subaru_pg_reversed_driver_torque;
 
   bool tesla_longitudinal;
+
+  bool tesla_legacy_external_panda;
+  bool tesla_legacy_hw1;
+  uint32_t tesla_legacy_chassis_bus;
+  uint32_t tesla_legacy_di_torque1_msg;
+  uint32_t tesla_legacy_das_control_msg;
 
   bool toyota_secoc;
   bool toyota_alt_brake;
